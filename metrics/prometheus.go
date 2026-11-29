@@ -42,6 +42,10 @@ type statusWriter struct {
 	status int
 }
 
+// HTTP handlers use the writer synchronously; its lifetime ends with ServeHTTP.
+// Clear references before returning it to the pool.
+var statusWriterPool = sync.Pool{New: func() any { return new(statusWriter) }}
+
 func (w *statusWriter) WriteHeader(status int) {
 	if w.status == 0 {
 		w.status = status
@@ -124,12 +128,17 @@ func (m *Metrics) Wrap(endpoint string, next http.Handler) http.Handler {
 func wrap(next http.Handler, record func(string, int, time.Time)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		sw := &statusWriter{ResponseWriter: w}
+		sw := statusWriterPool.Get().(*statusWriter)
+		sw.ResponseWriter = w
+		sw.status = 0
 		defer func() {
 			status := sw.status
 			if status == 0 {
 				status = http.StatusOK
 			}
+			sw.ResponseWriter = nil
+			sw.status = 0
+			statusWriterPool.Put(sw)
 			record(r.Method, status, start)
 		}()
 		next.ServeHTTP(sw, r)

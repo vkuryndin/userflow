@@ -30,20 +30,34 @@ func NewRouter(users *services.UserService, events utils.Publisher, m *metrics.M
 		h.write(w, http.StatusTooManyRequests, errorResponse{Error: "too many requests"})
 	})
 	register := func(path, method string, handler http.HandlerFunc) {
-		router.Handle(path, m.WrapMethod(path, method, limited(handler))).Methods(method)
+		wrapped := m.WrapMethod(path, method, limited(handler))
+		if path == "/api/users" {
+			// Static routes need no regular expression or path variables.
+			exactPath(router, path).Handler(wrapped).Methods(method)
+			return
+		}
+		router.Handle(path, wrapped).Methods(method)
 	}
 	register("/api/users", http.MethodGet, h.list)
 	register("/api/users", http.MethodPost, h.create)
 	register("/api/users/{id}", http.MethodGet, h.get)
 	register("/api/users/{id}", http.MethodPut, h.update)
 	register("/api/users/{id}", http.MethodDelete, h.delete)
-	router.Handle("/healthz", http.HandlerFunc(health)).Methods(http.MethodGet)
-	router.Handle("/metrics", m.Handler()).Methods(http.MethodGet)
+	exactPath(router, "/healthz").HandlerFunc(health).Methods(http.MethodGet)
+	exactPath(router, "/metrics").Handler(m.Handler()).Methods(http.MethodGet)
 	router.NotFoundHandler = m.Wrap("unmatched", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.fail(w, http.StatusNotFound, "route not found") }))
 	router.MethodNotAllowedHandler = m.Wrap("unmatched", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusMethodNotAllowed, "method not allowed")
 	}))
 	return router
+}
+
+// exactPath uses Gorilla Mux's normal dispatch, path cleaning and method
+// matching, without compiling or evaluating a regular expression for a literal.
+func exactPath(router *mux.Router, path string) *mux.Route {
+	return router.MatcherFunc(func(r *http.Request, _ *mux.RouteMatch) bool {
+		return r.URL.Path == path
+	})
 }
 
 type errorResponse struct {
