@@ -16,6 +16,7 @@ type Config struct {
 }
 type RateLimit struct {
 	Enabled bool `json:"enabled"`
+	RPS     int  `json:"rps"`
 	Burst   int  `json:"burst"`
 }
 type Audit struct {
@@ -32,7 +33,7 @@ type MinIO struct {
 }
 
 func Defaults() Config {
-	return Config{HTTPAddr: ":8080", RateLimit: RateLimit{Enabled: true, Burst: 5000}, Audit: Audit{Storage: "minio", Workers: 4, QueueSize: 256}, MinIO: MinIO{Endpoint: "127.0.0.1:9000", Bucket: "user-audit"}}
+	return Config{HTTPAddr: ":8080", RateLimit: RateLimit{Enabled: true, RPS: 1000, Burst: 5000}, Audit: Audit{Storage: "minio", Workers: 4, QueueSize: 256}, MinIO: MinIO{Endpoint: "127.0.0.1:9000", Bucket: "user-audit"}}
 }
 
 func Load(path string) (Config, error) {
@@ -64,6 +65,9 @@ func Load(path string) (Config, error) {
 func (c Config) Validate() error {
 	if strings.TrimSpace(c.HTTPAddr) == "" {
 		return fmt.Errorf("http_addr is required")
+	}
+	if c.RateLimit.RPS <= 0 {
+		return fmt.Errorf("rate_limit.rps must be positive")
 	}
 	if c.RateLimit.Burst <= 0 {
 		return fmt.Errorf("rate_limit.burst must be positive")

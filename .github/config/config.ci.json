@@ -1,0 +1,20 @@
+{
+  "http_addr": ":8080",
+  "rate_limit": {
+    "enabled": true,
+    "rps": 1000,
+    "burst": 5000
+  },
+  "audit": {
+    "storage": "minio",
+    "workers": 4,
+    "queue_size": 256
+  },
+  "minio": {
+    "endpoint": "127.0.0.1:9000",
+    "access_key": "userflow-ci",
+    "secret_key": "userflow-ci-test-only",
+    "bucket": "user-audit",
+    "secure": false
+  }
+}

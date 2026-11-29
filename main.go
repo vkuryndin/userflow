@@ -20,16 +20,19 @@ import (
 	"golang.org/x/time/rate"
 )
 
+func newRateLimiter(cfg config.RateLimit) *rate.Limiter {
+	if !cfg.Enabled {
+		return nil
+	}
+	return rate.NewLimiter(rate.Limit(cfg.RPS), cfg.Burst)
+}
+
 func run(logger *slog.Logger, cfg config.Config) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	enabled, burst := cfg.RateLimit.Enabled, cfg.RateLimit.Burst
 	workers, capacity := cfg.Audit.Workers, cfg.Audit.QueueSize
-	var limiter *rate.Limiter
-	if enabled {
-		limiter = rate.NewLimiter(rate.Limit(1000), burst)
-	}
+	limiter := newRateLimiter(cfg.RateLimit)
 	var sink utils.AuditSink
 	mode := cfg.Audit.Storage
 	switch mode {
@@ -54,7 +57,7 @@ func run(logger *slog.Logger, cfg config.Config) error {
 	defer stop()
 	stopped := make(chan error, 1)
 	go func() { stopped <- server.ListenAndServe() }()
-	logger.Info("server started", "address", server.Addr, "rate_limit_enabled", enabled, "burst", burst, "audit_storage", mode)
+	logger.Info("server started", "address", server.Addr, "rate_limit_enabled", cfg.RateLimit.Enabled, "rate_limit_rps", cfg.RateLimit.RPS, "burst", cfg.RateLimit.Burst, "audit_storage", mode)
 	select {
 	case err := <-stopped:
 		if !errors.Is(err, http.ErrServerClosed) {

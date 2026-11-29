@@ -54,20 +54,7 @@ jobs:
           exit 1
       - name: Create test configuration
         run: |
-          cat > "$RUNNER_TEMP/userflow-ci.json" <<'JSON'
-          {
-            "http_addr": ":8080",
-            "rate_limit": {"enabled": true, "burst": 5000},
-            "audit": {"storage": "minio", "workers": 4, "queue_size": 256},
-            "minio": {
-              "endpoint": "127.0.0.1:9000",
-              "access_key": "userflow-ci",
-              "secret_key": "userflow-ci-test-only",
-              "bucket": "user-audit",
-              "secure": false
-            }
-          }
-          JSON
+          cp .github/config/config.ci.json "$RUNNER_TEMP/userflow-ci.json"
           chmod 644 "$RUNNER_TEMP/userflow-ci.json"
       - name: MinIO integration test
         run: |

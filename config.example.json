@@ -2,6 +2,7 @@
   "http_addr": ":8080",
   "rate_limit": {
     "enabled": true,
+    "rps": 1000,
     "burst": 5000
   },
   "audit": {
