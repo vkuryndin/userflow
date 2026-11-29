@@ -1,0 +1,5 @@
+{
+  "enabled": true,
+  "rps": 100000,
+  "burst": 5000
+}

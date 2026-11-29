@@ -61,29 +61,20 @@ jobs:
           CGO_ENABLED=1 go test -mod=readonly -race ./services -run '^TestMinIOAuditIntegration$' -v -count=1 -args -minio-config "$RUNNER_TEMP/userflow-ci.json"
       - name: Build Docker image
         run: docker build --pull -t "$IMAGE:$VERSION" .
-      - name: Test Docker container
-        run: |
-          docker run -d --name userflow-ci-app --network host \
-            -v "$RUNNER_TEMP/userflow-ci.json:/app/config.json:ro" \
-            "$IMAGE:$VERSION"
-          for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:8080/healthz > /dev/null; then
-              break
-            fi
-            sleep 1
-          done
-          curl -fsS http://127.0.0.1:8080/healthz
-          curl -fsS http://127.0.0.1:8080/api/users
-          curl -fsS -H 'Content-Type: application/json' \
-            -d '{"name":"CI User","email":"ci@example.com"}' \
-            http://127.0.0.1:8080/api/users
-          curl -fsS http://127.0.0.1:8080/api/users/1
-          curl -fsS -X PUT -H 'Content-Type: application/json' \
-            -d '{"name":"Updated CI User","email":"ci@example.com"}' \
-            http://127.0.0.1:8080/api/users/1
-          curl -fsS -X DELETE http://127.0.0.1:8080/api/users/1
-          curl -fsS http://127.0.0.1:8080/metrics > "$RUNNER_TEMP/userflow-metrics.txt"
-          grep -q '^http_requests_total{' "$RUNNER_TEMP/userflow-metrics.txt"
+      - name: Start Docker test container
+        run: bash .github/tests/docker/container.sh start "$RUNNER_TEMP/userflow-ci.json"
+      - name: Docker - CRUD and response bodies
+        run: bash .github/tests/docker/crud.sh
+      - name: Docker - API errors
+        run: bash .github/tests/docker/errors.sh
+      - name: Docker - MinIO audit and notifications
+        run: bash .github/tests/docker/audit.sh
+      - name: Docker - Prometheus metrics
+        run: bash .github/tests/docker/metrics.sh
+      - name: Docker - Rate Limiter (low limit)
+        run: bash .github/tests/docker/rate-limit.sh low
+      - name: Docker - Rate Limiter (high limit)
+        run: bash .github/tests/docker/rate-limit.sh high
       - name: Publish image to GHCR
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -96,4 +87,6 @@ jobs:
           docker logs userflow-ci-app 2>/dev/null || true
           docker rm -f userflow-ci-app userflow-ci-minio 2>/dev/null || true
           docker logout ghcr.io || true
-          rm -f "$RUNNER_TEMP/userflow-ci.json"
+          rm -f "$RUNNER_TEMP"/userflow-ci*.json "$RUNNER_TEMP/userflow-ci-user-id" \
+            "$RUNNER_TEMP/userflow-ci-logs.jsonl" "$RUNNER_TEMP/userflow-metrics.txt" \
+            "$RUNNER_TEMP/userflow-http-response.json"
