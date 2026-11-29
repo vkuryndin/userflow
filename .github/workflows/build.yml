@@ -1,0 +1,114 @@
+name: UserFlow - Build, Test & Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Docker image version
+        required: true
+        default: '1.0.0'
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-test-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      IMAGE: ghcr.io/vkuryndin/userflow
+      VERSION: ${{ inputs.version }}
+      MINIO_IMAGE: cgr.dev/chainguard/minio@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: true
+      - name: Validate version
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+      - name: Build and static checks
+        run: |
+          go mod verify
+          go build -mod=readonly ./...
+          go vet -mod=readonly ./...
+      - name: Automated tests
+        run: go test -mod=readonly ./... -v -count=1
+      - name: Race Detector
+        run: CGO_ENABLED=1 go test -mod=readonly -race ./... -count=1
+      - name: Start test MinIO
+        run: |
+          docker run -d --name userflow-ci-minio \
+            -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER=userflow-ci \
+            -e MINIO_ROOT_PASSWORD=userflow-ci-test-only \
+            "$MINIO_IMAGE" server /data
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:9000/minio/health/ready > /dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs userflow-ci-minio
+          exit 1
+      - name: Create test configuration
+        run: |
+          cat > "$RUNNER_TEMP/userflow-ci.json" <<'JSON'
+          {
+            "http_addr": ":8080",
+            "rate_limit": {"enabled": true, "burst": 5000},
+            "audit": {"storage": "minio", "workers": 4, "queue_size": 256},
+            "minio": {
+              "endpoint": "127.0.0.1:9000",
+              "access_key": "userflow-ci",
+              "secret_key": "userflow-ci-test-only",
+              "bucket": "user-audit",
+              "secure": false
+            }
+          }
+          JSON
+          chmod 644 "$RUNNER_TEMP/userflow-ci.json"
+      - name: MinIO integration test
+        run: |
+          CGO_ENABLED=1 go test -mod=readonly -race ./services -run '^TestMinIOAuditIntegration$' -v -count=1 -args -minio-config "$RUNNER_TEMP/userflow-ci.json"
+      - name: Build Docker image
+        run: docker build --pull -t "$IMAGE:$VERSION" .
+      - name: Test Docker container
+        run: |
+          docker run -d --name userflow-ci-app --network host \
+            -v "$RUNNER_TEMP/userflow-ci.json:/app/config.json:ro" \
+            "$IMAGE:$VERSION"
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/healthz > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/healthz
+          curl -fsS http://127.0.0.1:8080/api/users
+          curl -fsS -H 'Content-Type: application/json' \
+            -d '{"name":"CI User","email":"ci@example.com"}' \
+            http://127.0.0.1:8080/api/users
+          curl -fsS http://127.0.0.1:8080/api/users/1
+          curl -fsS -X PUT -H 'Content-Type: application/json' \
+            -d '{"name":"Updated CI User","email":"ci@example.com"}' \
+            http://127.0.0.1:8080/api/users/1
+          curl -fsS -X DELETE http://127.0.0.1:8080/api/users/1
+          curl -fsS http://127.0.0.1:8080/metrics > "$RUNNER_TEMP/userflow-metrics.txt"
+          grep -q '^http_requests_total{' "$RUNNER_TEMP/userflow-metrics.txt"
+      - name: Publish image to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$VERSION"
+      - name: Cleanup test containers
+        if: always()
+        run: |
+          docker logs userflow-ci-app 2>/dev/null || true
+          docker rm -f userflow-ci-app userflow-ci-minio 2>/dev/null || true
+          docker logout ghcr.io || true
+          rm -f "$RUNNER_TEMP/userflow-ci.json"

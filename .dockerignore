@@ -1,0 +1,14 @@
+.git
+.github
+.vscode
+.idea
+config.json
+**/config.json
+.env
+.env.*
+*.exe
+*.test
+coverage.out
+coverage.html
+/userflow
+*.zip

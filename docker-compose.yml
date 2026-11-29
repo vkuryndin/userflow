@@ -1,0 +1,13 @@
+services:
+  userflow:
+    image: ghcr.io/vkuryndin/userflow:1.0.0
+    restart: unless-stopped
+    ports:
+      - "8082:8080"
+    volumes:
+      - type: bind
+        source: ./config.json
+        target: /app/config.json
+        read_only: true
+        bind:
+          create_host_path: false
