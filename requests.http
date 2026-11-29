@@ -1,0 +1,89 @@
+@baseUrl = http://localhost:8080
+
+### 01. Health — 200
+GET {{baseUrl}}/healthz
+
+### 02. List users — 200
+GET {{baseUrl}}/api/users
+
+### 03. Create user — 201
+# @name createUser
+POST {{baseUrl}}/api/users
+Content-Type: application/json
+
+{
+  "name": "Alice Johnson",
+  "email": "alice@example.com"
+}
+
+### 04. Get created user — 200
+GET {{baseUrl}}/api/users/{{createUser.response.body.$.id}}
+
+### 05. List users — 200
+GET {{baseUrl}}/api/users
+
+### 06. Update user — 200
+PUT {{baseUrl}}/api/users/{{createUser.response.body.$.id}}
+Content-Type: application/json
+
+{
+  "name": "Alice Smith",
+  "email": "alice.smith@example.com"
+}
+
+### 07. Verify update — 200
+GET {{baseUrl}}/api/users/{{createUser.response.body.$.id}}
+
+### 08. Invalid email — 400
+POST {{baseUrl}}/api/users
+Content-Type: application/json
+
+{"name":"Alice","email":"not-an-email"}
+
+### 09. Missing name — 400
+POST {{baseUrl}}/api/users
+Content-Type: application/json
+
+{"email":"alice@example.com"}
+
+### 10. Malformed JSON — 400
+POST {{baseUrl}}/api/users
+Content-Type: application/json
+
+{"name":
+
+### 11. Invalid ID — 400
+GET {{baseUrl}}/api/users/abc
+
+### 12. Zero ID — 400
+GET {{baseUrl}}/api/users/0
+
+### 13. Nonexistent user — 404
+GET {{baseUrl}}/api/users/999999999
+
+### 14. Delete user — 204
+DELETE {{baseUrl}}/api/users/{{createUser.response.body.$.id}}
+
+### 15. Get deleted user — 404
+GET {{baseUrl}}/api/users/{{createUser.response.body.$.id}}
+
+### 16. Repeat deletion — 404
+DELETE {{baseUrl}}/api/users/{{createUser.response.body.$.id}}
+
+### 17. Unknown JSON field — 400
+POST {{baseUrl}}/api/users
+Content-Type: application/json
+
+{"id":1,"name":"Alice","email":"alice@example.com"}
+
+### 18. Null JSON — 400
+POST {{baseUrl}}/api/users
+Content-Type: application/json
+
+null
+
+### 19. Unsupported method — 405
+PATCH {{baseUrl}}/api/users/1
+
+### 20. Prometheus — 200
+GET {{baseUrl}}/metrics

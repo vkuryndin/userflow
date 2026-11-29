@@ -1,0 +1,19 @@
+{
+  "http_addr": ":8080",
+  "rate_limit": {
+    "enabled": true,
+    "burst": 5000
+  },
+  "audit": {
+    "storage": "minio",
+    "workers": 4,
+    "queue_size": 256
+  },
+  "minio": {
+    "endpoint": "127.0.0.1:9000",
+    "access_key": "minioadmin",
+    "secret_key": "",
+    "bucket": "user-audit",
+    "secure": false
+  }
+}
