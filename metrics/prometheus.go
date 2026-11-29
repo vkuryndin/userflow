@@ -70,14 +70,13 @@ func (w *statusWriter) WriteString(s string) (int, error) {
 type responseMetrics struct {
 	requests prometheus.Counter
 	errors   prometheus.Counter
+	duration prometheus.Observer
 }
 
 // WrapMethod is used by routes with a fixed method and endpoint. Metric handles
 // are resolved only when a status is first observed, without creating unused
 // series (for example, a 429 series before any rejection).
 func (m *Metrics) WrapMethod(endpoint, method string, next http.Handler) http.Handler {
-	var durationOnce sync.Once
-	var duration prometheus.Observer
 	var statuses [600]atomic.Pointer[responseMetrics]
 	return wrap(next, func(_ string, status int, start time.Time) {
 		if status < 100 || status >= len(statuses) {
@@ -87,7 +86,7 @@ func (m *Metrics) WrapMethod(endpoint, method string, next http.Handler) http.Ha
 		entry := statuses[status].Load()
 		if entry == nil {
 			label := strconv.Itoa(status)
-			entry = &responseMetrics{requests: m.requests.WithLabelValues(method, endpoint, label)}
+			entry = &responseMetrics{requests: m.requests.WithLabelValues(method, endpoint, label), duration: m.duration.WithLabelValues(method, endpoint)}
 			if status >= 400 {
 				entry.errors = m.errors.WithLabelValues(method, endpoint, label)
 			}
@@ -96,8 +95,7 @@ func (m *Metrics) WrapMethod(endpoint, method string, next http.Handler) http.Ha
 			}
 		}
 		entry.requests.Inc()
-		durationOnce.Do(func() { duration = m.duration.WithLabelValues(method, endpoint) })
-		duration.Observe(time.Since(start).Seconds())
+		entry.duration.Observe(time.Since(start).Seconds())
 		if entry.errors != nil {
 			entry.errors.Inc()
 		}

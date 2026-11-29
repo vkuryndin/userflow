@@ -27,7 +27,11 @@ func NewRouter(users *services.UserService, events utils.Publisher, m *metrics.M
 	router := mux.NewRouter()
 	limited := utils.RateLimitMiddleware(limiter, func(w http.ResponseWriter, r *http.Request) {
 		// Rate-limit rejections are recorded by metrics, not enqueued for each request.
-		h.write(w, http.StatusTooManyRequests, errorResponse{Error: "too many requests"})
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusTooManyRequests)
+		if _, err := io.WriteString(w, "{\"error\":\"too many requests\"}\n"); err != nil {
+			h.logger.Warn("write response", "error", err)
+		}
 	})
 	register := func(path, method string, handler http.HandlerFunc) {
 		wrapped := m.WrapMethod(path, method, limited(handler))
@@ -49,7 +53,7 @@ func NewRouter(users *services.UserService, events utils.Publisher, m *metrics.M
 	router.MethodNotAllowedHandler = m.Wrap("unmatched", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusMethodNotAllowed, "method not allowed")
 	}))
-	return router
+	return newStaticDispatcher(router)
 }
 
 // exactPath uses Gorilla Mux's normal dispatch, path cleaning and method
