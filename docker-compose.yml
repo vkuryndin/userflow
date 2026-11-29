@@ -1,6 +1,6 @@
 services:
   userflow:
-    image: ghcr.io/vkuryndin/userflow:1.0.1
+    image: ghcr.io/vkuryndin/userflow:1.0.2
     restart: unless-stopped
     ports:
       - "8082:8080"

@@ -30,7 +30,7 @@ func NewRouter(users *services.UserService, events utils.Publisher, m *metrics.M
 		h.write(w, http.StatusTooManyRequests, errorResponse{Error: "too many requests"})
 	})
 	register := func(path, method string, handler http.HandlerFunc) {
-		router.Handle(path, m.Wrap(path, limited(handler))).Methods(method)
+		router.Handle(path, m.WrapMethod(path, method, limited(handler))).Methods(method)
 	}
 	register("/api/users", http.MethodGet, h.list)
 	register("/api/users", http.MethodPost, h.create)
@@ -108,7 +108,16 @@ func (h *UserHandler) decodeError(w http.ResponseWriter, err error) {
 }
 
 func (h *UserHandler) list(w http.ResponseWriter, r *http.Request) {
-	h.write(w, http.StatusOK, h.users.List())
+	body, err := h.users.ListJSON()
+	if err != nil {
+		h.fail(w, http.StatusInternalServerError, "could not encode users")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	if _, err := io.WriteString(w, body); err != nil {
+		h.logger.Warn("write response", "error", err)
+	}
 }
 func (h *UserHandler) get(w http.ResponseWriter, r *http.Request) {
 	id, ok := h.id(w, r)

@@ -1,8 +1,11 @@
 package metrics
 
 import (
+	"io"
 	"net/http"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -52,27 +55,82 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
+// WriteString preserves the optional fast path used by io.WriteString.
+func (w *statusWriter) WriteString(s string) (int, error) {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	return io.WriteString(w.ResponseWriter, s)
+}
+
+type responseMetrics struct {
+	requests prometheus.Counter
+	errors   prometheus.Counter
+}
+
+// WrapMethod is used by routes with a fixed method and endpoint. Metric handles
+// are resolved only when a status is first observed, without creating unused
+// series (for example, a 429 series before any rejection).
+func (m *Metrics) WrapMethod(endpoint, method string, next http.Handler) http.Handler {
+	var durationOnce sync.Once
+	var duration prometheus.Observer
+	var statuses [600]atomic.Pointer[responseMetrics]
+	return wrap(next, func(_ string, status int, start time.Time) {
+		if status < 100 || status >= len(statuses) {
+			m.record(method, endpoint, status, start)
+			return
+		}
+		entry := statuses[status].Load()
+		if entry == nil {
+			label := strconv.Itoa(status)
+			entry = &responseMetrics{requests: m.requests.WithLabelValues(method, endpoint, label)}
+			if status >= 400 {
+				entry.errors = m.errors.WithLabelValues(method, endpoint, label)
+			}
+			if !statuses[status].CompareAndSwap(nil, entry) {
+				entry = statuses[status].Load()
+			}
+		}
+		entry.requests.Inc()
+		durationOnce.Do(func() { duration = m.duration.WithLabelValues(method, endpoint) })
+		duration.Observe(time.Since(start).Seconds())
+		if entry.errors != nil {
+			entry.errors.Inc()
+		}
+	})
+}
+
+func (m *Metrics) record(method, endpoint string, status int, start time.Time) {
+	label := strconv.Itoa(status)
+	m.requests.WithLabelValues(method, endpoint, label).Inc()
+	m.duration.WithLabelValues(method, endpoint).Observe(time.Since(start).Seconds())
+	if status >= 400 {
+		m.errors.WithLabelValues(method, endpoint, label).Inc()
+	}
+}
+
+// Wrap handles routes whose request method is not known at registration time.
 func (m *Metrics) Wrap(endpoint string, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		sw := &statusWriter{ResponseWriter: w}
-		method := r.Method
+	return wrap(next, func(method string, status int, start time.Time) {
 		switch method {
 		case "GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS", "PATCH":
 		default:
 			method = "OTHER"
 		}
+		m.record(method, endpoint, status, start)
+	})
+}
+
+func wrap(next http.Handler, record func(string, int, time.Time)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w}
 		defer func() {
 			status := sw.status
 			if status == 0 {
 				status = http.StatusOK
 			}
-			label := strconv.Itoa(status)
-			m.requests.WithLabelValues(method, endpoint, label).Inc()
-			m.duration.WithLabelValues(method, endpoint).Observe(time.Since(start).Seconds())
-			if status >= 400 {
-				m.errors.WithLabelValues(method, endpoint, label).Inc()
-			}
+			record(r.Method, status, start)
 		}()
 		next.ServeHTTP(sw, r)
 	})
