@@ -2,12 +2,6 @@ name: UserFlow - Build, Test & Publish
 
 on:
   workflow_dispatch:
-    inputs:
-      version:
-        description: Docker image version
-        required: true
-        default: '1.0.0'
-        type: string
 
 permissions:
   contents: read
@@ -19,7 +13,6 @@ jobs:
     timeout-minutes: 25
     env:
       IMAGE: ghcr.io/vkuryndin/userflow
-      VERSION: ${{ inputs.version }}
       MINIO_IMAGE: cgr.dev/chainguard/minio@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4
     steps:
       - uses: actions/checkout@v4
@@ -27,9 +20,14 @@ jobs:
         with:
           go-version: '1.26.x'
           cache: true
-      - name: Validate version
+      - name: Read and validate version
         run: |
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          VERSION="$(tr -d '\r' < VERSION)"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid VERSION: $VERSION" >&2
+            exit 1
+          fi
+          printf 'VERSION=%s\n' "$VERSION" >> "$GITHUB_ENV"
       - name: Build and static checks
         run: |
           go mod verify
